@@ -11,8 +11,8 @@ const { useState, useEffect, useRef, useMemo } = React;
 
 // Bump APP_VERSION on every release. Shown in ⚙ Settings so you can confirm
 // at a glance which build a phone is actually running (catches stale caches).
-const APP_VERSION = "2.9";
-const APP_BUILD = "13 Nov 2026";
+const APP_VERSION = "3.0";
+const APP_BUILD = "28 Nov 2026";
 // Inside the Puppy Log Android app the page gets a native bridge (GPS walks, notifications,
 // files). In a normal browser it's undefined and everything works as a plain web app.
 const NATIVE = (typeof window !== "undefined" && window.PuppyNative) ? window.PuppyNative : null;
@@ -511,8 +511,20 @@ function FamilyGate({ onJoin }) {
 }
 
 // ============================ TRACKER ============================
+// History loads in pages: the last week live on open, then a week more each time
+// you scroll to the bottom of the log. Older weeks stay live once loaded.
+const HISTORY_PAGE_DAYS = 7;
+const TRENDS_DAYS = 14; // Trends / Charts look back this far
+const dayStartAgo = (n) => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - n); return d.getTime(); };
+const dayStartOf = (ts) => { const d = new Date(ts); d.setHours(0, 0, 0, 0); return d.getTime(); };
+
 function Tracker({ family, onLeave }) {
-  const [events, setEvents] = useState([]);
+  const [windowEvents, setWindowEvents] = useState([]);
+  const [ongoingEvents, setOngoingEvents] = useState([]);
+  const [historySince, setHistorySince] = useState(() => dayStartAgo(HISTORY_PAGE_DAYS - 1));
+  const [firstEventTs, setFirstEventTs] = useState(undefined); // undefined = unknown, null = no events
+  const [loadedSince, setLoadedSince] = useState(null);
+  const historyEndRef = useRef(null);
   const [config, setConfig] = useState({ puppyName: "our puppy", customTypes: [] });
   const [who, setWho] = useState(() => localStorage.getItem("puppy-who") || "");
   const [tab, setTab] = useState("log");
@@ -554,11 +566,59 @@ function Tracker({ family, onLeave }) {
     };
   });
 
+  // How far back the live query reaches: the history page, plus anything a
+  // feature needs (the running bag roll, the Trends/Charts look-back).
+  const bagsSince = bags && bags.startedTs ? dayStartOf(bags.startedTs) : Infinity;
+  const statsSince = tab === "trends" || tab === "charts" ? dayStartAgo(TRENDS_DAYS - 1) : Infinity;
+  const querySince = Math.min(historySince, bagsSince, statsSince);
+
   useEffect(() => {
-    const unsubEv = famRef.collection("events").orderBy("ts", "desc").onSnapshot((snap) => {
-      setEvents(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+    let alive = true;
+    const unsub = famRef.collection("events").where("ts", ">=", querySince).orderBy("ts", "desc").onSnapshot((snap) => {
+      if (!alive) return;
+      setWindowEvents(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      setLoadedSince(querySince);
       setEventsLoaded(true);
     });
+    return () => { alive = false; unsub(); };
+  }, [family, querySince]);
+
+  // A sleep left running from before the loaded window still has to show up and be stoppable.
+  useEffect(() => famRef.collection("events").where("ongoing", "==", true).onSnapshot(
+    (snap) => setOngoingEvents(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
+    () => setOngoingEvents([])
+  ), [family]);
+
+  // Oldest entry ever — tells the log when there's nothing more to load.
+  useEffect(() => {
+    famRef.collection("events").orderBy("ts", "asc").limit(1).get()
+      .then((snap) => setFirstEventTs(snap.empty ? null : snap.docs[0].data().ts))
+      .catch(() => setFirstEventTs(undefined));
+  }, [family]);
+
+  const events = useMemo(() => {
+    const seen = new Set(windowEvents.map((e) => e.id));
+    const extra = ongoingEvents.filter((e) => !seen.has(e.id));
+    return extra.length ? [...windowEvents, ...extra].sort((a, b) => b.ts - a.ts) : windowEvents;
+  }, [windowEvents, ongoingEvents]);
+
+  const loadingOlder = loadedSince !== querySince;
+  const historyComplete = firstEventTs === null || (typeof firstEventTs === "number" && loadedSince !== null && loadedSince <= firstEventTs);
+  const loadOlder = () => {
+    if (loadingOlder || historyComplete) return;
+    setHistorySince((s) => dayStartOf(Math.min(s, querySince) - (HISTORY_PAGE_DAYS - 1) * 86400000 - 1));
+  };
+
+  // Scrolling to the bottom of the log pulls in the next older week.
+  useEffect(() => {
+    const el = historyEndRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver((entries) => { if (entries.some((x) => x.isIntersecting)) loadOlder(); }, { rootMargin: "400px" });
+    io.observe(el);
+    return () => io.disconnect();
+  });
+
+  useEffect(() => {
     const unsubCfg = famRef.collection("meta").doc("config").onSnapshot((d) => {
       const data = d.exists ? d.data() : {};
       setConfig({ puppyName: data.puppyName || "our puppy", customTypes: data.customTypes || [] });
@@ -566,7 +626,7 @@ function Tracker({ family, onLeave }) {
     const unsubBags = famRef.collection("meta").doc("bags").onSnapshot((d) => {
       setBags(d.exists ? d.data() : null);
     });
-    return () => { unsubEv(); unsubCfg(); unsubBags(); };
+    return () => { unsubCfg(); unsubBags(); };
   }, [family]);
 
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 15000); return () => clearInterval(id); }, []);
@@ -727,10 +787,16 @@ function Tracker({ family, onLeave }) {
   const saveWho = (name) => { const n = name.trim(); if (!n) return; setWho(n); setEditingWho(false); localStorage.setItem("puppy-who", n); };
 
   // Full local backup of everything currently synced for this family.
-  const exportData = () => downloadJSON(
-    "puppy-log-backup-" + new Date().toISOString().slice(0, 10) + ".json",
-    { app: "Puppy Log", exportedAt: new Date().toISOString(), family, puppyName, customTypes, bags, events }
-  );
+  // The log only holds recent weeks, so the backup fetches the full history first.
+  const exportData = () => {
+    const save = (all) => downloadJSON(
+      "puppy-log-backup-" + new Date().toISOString().slice(0, 10) + ".json",
+      { app: "Puppy Log", exportedAt: new Date().toISOString(), family, puppyName, customTypes, bags, events: all }
+    );
+    famRef.collection("events").orderBy("ts", "desc").get()
+      .then((snap) => save(snap.docs.map((d) => ({ id: d.id, ...d.data() }))))
+      .catch(() => save(events));
+  };
 
   // ---- derived ----
   const lastOf = (type) => events.find((e) => e.type === type);
@@ -796,8 +862,9 @@ function Tracker({ family, onLeave }) {
   const stats = { pee: (sum("pee") / 7).toFixed(1), poop: (sum("poop") / 7).toFixed(1), walk: sum("walk"), walkMin: sum("walkMin"), training: sum("training"), indoor: sum("indoor") };
 
   const byHour = Array.from({ length: 24 }, () => ({ pee: 0, poop: 0, indoor: 0 }));
+  const byHourSince = dayStartAgo(TRENDS_DAYS - 1);
   events.forEach((e) => {
-    if (e.type === "pee" || e.type === "poop") {
+    if ((e.type === "pee" || e.type === "poop") && e.ts >= byHourSince) {
       const h = new Date(e.ts).getHours();
       if (e.indoor) byHour[h].indoor++; else byHour[h][e.type]++;
     }
@@ -974,7 +1041,7 @@ function Tracker({ family, onLeave }) {
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-400">History</h2>
                 <button onClick={() => setEditTarget({ isNew: true, type: "pee", ts: Date.now() })} className="rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-amber-700 shadow-sm active:bg-amber-50">＋ Add entry</button>
               </div>
-              {events.length === 0 ? (
+              {events.length === 0 && historyComplete ? (
                 <div className="rounded-2xl border border-dashed border-stone-300 bg-white/50 px-4 py-8 text-center text-sm text-stone-500">No entries yet. Tap a button when {puppyName} goes — everyone in the family sees it here.</div>
               ) : (
                 <div className="space-y-4">
@@ -1029,6 +1096,11 @@ function Tracker({ family, onLeave }) {
                       </ul>
                     </div>
                   ))}
+                  <div ref={historyEndRef} className="py-2 text-center text-xs text-stone-400">
+                    {historyComplete ? "🐾 That's the start of the log"
+                      : loadingOlder ? "Loading older entries…"
+                      : <button onClick={loadOlder} className="rounded-full bg-white px-3 py-1 font-semibold text-amber-700 shadow-sm active:bg-amber-50">Load older</button>}
+                  </div>
                 </div>
               )}
             </section>
@@ -1122,7 +1194,7 @@ function ChartsView({ days, stats, byHour, intervals, hasData }) {
 
       <div className="rounded-2xl bg-white/80 p-4 shadow-sm">
         <h3 className="text-sm font-bold text-stone-700">Potty by hour</h3>
-        <p className="mb-3 text-xs text-stone-400">When he usually goes — red marks indoor accidents, so you can spot the risky hours.</p>
+        <p className="mb-3 text-xs text-stone-400">Last 14 days. When he usually goes — red marks indoor accidents, so you can spot the risky hours.</p>
         <div className="flex items-end gap-px" style={{ height: HH }}>
           {byHour.map((h, i) => (
             <div key={i} className="flex flex-1 flex-col-reverse overflow-hidden rounded-sm" style={{ minHeight: 1 }}>
