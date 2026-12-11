@@ -11,8 +11,8 @@ const { useState, useEffect, useRef, useMemo } = React;
 
 // Bump APP_VERSION on every release. Shown in ⚙ Settings so you can confirm
 // at a glance which build a phone is actually running (catches stale caches).
-const APP_VERSION = "3.0";
-const APP_BUILD = "28 Nov 2026";
+const APP_VERSION = "3.0.1";
+const APP_BUILD = "11 Dec 2026";
 // Inside the Puppy Log Android app the page gets a native bridge (GPS walks, notifications,
 // files). In a normal browser it's undefined and everything works as a plain web app.
 const NATIVE = (typeof window !== "undefined" && window.PuppyNative) ? window.PuppyNative : null;
@@ -72,7 +72,7 @@ const SWATCHES = {
   pink:   { btn: "bg-pink-500 text-pink-50 active:bg-pink-600",       tint: "bg-pink-50 text-pink-700",     hex: "#ec4899" },
 };
 const SWATCH_KEYS = Object.keys(SWATCHES);
-const EMOJI_SUGGEST = ["💊", "🍖", "🛁", "🏥", "💉", "🦷", "🧼", "🦮", "🐕", "🍗", "😴", "🪮"];
+const EMOJI_SUGGEST = ["💊", "🍖", "🛁", "🏥", "💉", "🦷", "🧼", "🦮", "🐕", "🍗", "😴", "🪮", "🤮", "🤒"];
 
 const uid = () =>
   typeof crypto !== "undefined" && crypto.randomUUID
