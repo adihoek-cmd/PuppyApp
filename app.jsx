@@ -11,7 +11,7 @@ const { useState, useEffect, useRef, useMemo } = React;
 
 // Bump APP_VERSION on every release. Shown in ⚙ Settings so you can confirm
 // at a glance which build a phone is actually running (catches stale caches).
-const APP_VERSION = "3.0.2";
+const APP_VERSION = "3.0.3";
 const APP_BUILD = "20 Dec 2026";
 // Inside the Puppy Log Android app the page gets a native bridge (GPS walks, notifications,
 // files). In a normal browser it's undefined and everything works as a plain web app.
@@ -1747,7 +1747,7 @@ function EditSheet({ target, customTypes, famRef, walkKids, onEditOneOff, onPatc
           </div>
           <div className="mb-4 flex items-center gap-1.5">
             <label className="w-16 shrink-0 text-[11px] font-bold uppercase tracking-wide text-stone-500">Distance</label>
-            {[[500, "500"], [1000, "1k"], [2000, "2k"], [3000, "3k"]].map(([mtr, lbl]) => (
+            {[[500, "500"], [1000, "1k"], [2000, "2k"]].map(([mtr, lbl]) => (
               <button key={mtr} onClick={() => setDist(mtr)} className={"h-10 w-10 shrink-0 rounded-lg text-xs font-semibold " + (Number(dist) === mtr ? "bg-emerald-500 text-white" : "bg-emerald-50 text-emerald-700")}>{lbl}</button>
             ))}
             <div className="flex h-11 min-w-0 flex-1 items-center gap-1 rounded-xl border border-stone-200 bg-white pl-1.5 pr-1 focus-within:border-emerald-400">
