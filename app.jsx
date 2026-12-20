@@ -11,8 +11,8 @@ const { useState, useEffect, useRef, useMemo } = React;
 
 // Bump APP_VERSION on every release. Shown in ⚙ Settings so you can confirm
 // at a glance which build a phone is actually running (catches stale caches).
-const APP_VERSION = "3.0.1";
-const APP_BUILD = "11 Dec 2026";
+const APP_VERSION = "3.0.2";
+const APP_BUILD = "20 Dec 2026";
 // Inside the Puppy Log Android app the page gets a native bridge (GPS walks, notifications,
 // files). In a normal browser it's undefined and everything works as a plain web app.
 const NATIVE = (typeof window !== "undefined" && window.PuppyNative) ? window.PuppyNative : null;
@@ -119,6 +119,38 @@ const fromLocalInput = (s) => new Date(s).getTime();
 function fmtDist(m) {
   const v = Math.max(0, Math.round(Number(m) || 0));
   return v < 1000 ? v + " m" : (v / 1000).toFixed(2) + " km";
+}
+
+// Type a distance as a number + pick the unit: "1.2" km or "1346" m. Reports metres.
+// (Comma accepted as decimal point — some Android keyboards give "1,2".)
+const kmText = (m) => String(+(m / 1000).toFixed(3));
+const parseDist = (t, u) => {
+  const v = parseFloat(String(t).replace(",", "."));
+  return isFinite(v) && v > 0 ? Math.round(u === "km" ? v * 1000 : v) : 0;
+};
+function DistanceInput({ meters, onChange, big }) {
+  const m0 = Math.round(Number(meters) || 0);
+  const [unit, setUnit] = useState(m0 && m0 < 1000 ? "m" : "km"); // empty → km
+  const [text, setText] = useState(m0 ? (unit === "km" ? kmText(m0) : String(m0)) : "");
+  // A preset / ± changed the value from outside: show it in the current unit.
+  useEffect(() => {
+    const m = Math.round(Number(meters) || 0);
+    if (parseDist(text, unit) !== m) setText(m ? (unit === "km" ? kmText(m) : String(m)) : "");
+  }, [meters]);
+  const onText = (t) => { t = t.replace(/[^0-9.,]/g, ""); setText(t); onChange(parseDist(t, unit)); };
+  const onUnit = (u) => { if (u === unit) return; setUnit(u); onChange(parseDist(text, u)); }; // same number, new unit
+  return (
+    <>
+      <input type="text" inputMode="decimal" value={text} onChange={(e) => onText(e.target.value)} aria-label={unit === "km" ? "Kilometres" : "Metres"}
+        className={"w-full min-w-0 flex-1 bg-transparent text-right outline-none " + (big ? "text-xl font-bold text-stone-800" : "text-sm font-semibold")} />
+      <div className={"flex shrink-0 overflow-hidden rounded-lg bg-stone-100 p-0.5 " + (big ? "mx-1.5" : "")} role="group" aria-label="Unit">
+        {["km", "m"].map((u) => (
+          <button key={u} type="button" onClick={() => onUnit(u)}
+            className={"rounded-md font-semibold " + (big ? "px-2.5 py-1.5 text-sm " : "px-1.5 py-1 text-[11px] ") + (unit === u ? "bg-emerald-500 text-white" : "text-stone-500")}>{u}</button>
+        ))}
+      </div>
+    </>
+  );
 }
 
 // duration like "1h 23m" / "45m" / "0m"
@@ -1718,9 +1750,8 @@ function EditSheet({ target, customTypes, famRef, walkKids, onEditOneOff, onPatc
             {[[500, "500"], [1000, "1k"], [2000, "2k"], [3000, "3k"]].map(([mtr, lbl]) => (
               <button key={mtr} onClick={() => setDist(mtr)} className={"h-10 w-10 shrink-0 rounded-lg text-xs font-semibold " + (Number(dist) === mtr ? "bg-emerald-500 text-white" : "bg-emerald-50 text-emerald-700")}>{lbl}</button>
             ))}
-            <div className="flex h-11 min-w-0 flex-1 items-center gap-1 rounded-xl border border-stone-200 bg-white px-2 focus-within:border-emerald-400">
-              <input type="number" inputMode="numeric" value={dist} onChange={(e) => setDist(e.target.value)} className="w-full min-w-0 bg-transparent text-right text-sm font-semibold outline-none" aria-label="Metres" />
-              <span className="text-xs text-stone-500">m</span>
+            <div className="flex h-11 min-w-0 flex-1 items-center gap-1 rounded-xl border border-stone-200 bg-white pl-1.5 pr-1 focus-within:border-emerald-400">
+              <DistanceInput meters={dist} onChange={setDist} />
             </div>
           </div>
 
@@ -2028,8 +2059,7 @@ function DistancePopup({ dist, onSet, onClose }) {
       </div>
       <div className="flex items-center overflow-hidden rounded-2xl border-2 border-emerald-500">
         <button onClick={() => setD(Math.max(0, d - 100))} className="h-12 w-14 bg-emerald-50 text-xl font-bold text-emerald-700" aria-label="100 metres less">−</button>
-        <input type="number" inputMode="numeric" value={d || ""} onChange={(e) => setD(Math.max(0, Number(e.target.value) || 0))} aria-label="Metres" className="w-full min-w-0 flex-1 text-right text-xl font-bold text-stone-800 outline-none" />
-        <span className="flex-1 pl-1.5 text-sm font-semibold text-stone-500">m</span>
+        <DistanceInput meters={d} onChange={setD} big />
         <button onClick={() => setD(d + 100)} className="h-12 w-14 bg-emerald-50 text-xl font-bold text-emerald-700" aria-label="100 metres more">+</button>
       </div>
       <PopupButtons onCancel={onClose} onOk={() => onSet(d)} />
